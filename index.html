@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Shadow Music - Clon de Spotify</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --spotify-green: #1DB954; --spotify-black: #121212; --spotify-gray-light: #B3B3B3;
+            --spotify-gray-dark: #282828; --spotify-gray-darker: #181818;
+        }
+        body { font-family: 'Inter', sans-serif; background-color: var(--spotify-black); color: white; overscroll-behavior-y: contain; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .nav-item.active { color: white; }
+        .nav-item:not(.active) { color: var(--spotify-gray-light); }
+        .pill-btn { background-color: var(--spotify-gray-dark); color: white; padding: 6px 12px; border-radius: 9999px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+        .pill-btn.active { background-color: var(--spotify-green); }
+        #mini-player-progress-container { position: absolute; bottom: 0; left: 0; right: 0; height: 2px; background-color: #535353; }
+        #mini-player-progress { height: 100%; background-color: white; width: 0%; transition: width 0.2s linear; }
+        
+        #full-player {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            max-width: 512px; margin: 0 auto;
+            background: linear-gradient(to bottom, #444, var(--spotify-black));
+            z-index: 50; transform: translateY(100%);
+            transition: transform 0.4s cubic-bezier(0.25, 1, 0.5, 1), background 0.5s;
+            display: flex; flex-direction: column;
+        }
+        #full-player.visible { transform: translateY(0); }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; appearance: none;
+            width: 16px; height: 16px; background: white; border-radius: 50%; cursor: pointer; margin-top: -6px;
+        }
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(0, 0, 0, 0.7); display: flex;
+            align-items: center; justify-content: center; opacity: 0;
+            visibility: hidden; transition: opacity 0.3s, visibility 0.3s; z-index: 1000;
+        }
+        .modal-overlay.visible { opacity: 1; visibility: visible; }
+        .modal-content {
+            background-color: var(--spotify-gray-dark); padding: 24px; border-radius: 12px;
+            width: 90%; max-width: 400px; transform: scale(0.9); transition: transform 0.3s;
+        }
+        .modal-overlay.visible .modal-content { transform: scale(1); }
+        #toast {
+            position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%);
+            background-color: #2E77D0; color: white; padding: 12px 24px; border-radius: 8px;
+            opacity: 0; visibility: hidden; transition: opacity 0.3s, visibility 0.3s; z-index: 2000;
+        }
+        #toast.show { opacity: 1; visibility: visible; }
+
+        .album-art {
+            aspect-ratio: 1 / 1;
+            object-fit: cover;
+        }
+    </style>
+</head>
+<body class="overflow-hidden">
+
+    <div id="app-container" class="max-w-lg mx-auto h-screen flex flex-col bg-black">
+        <main id="main-content" class="flex-grow overflow-y-auto pb-28 no-scrollbar">
+            <!-- Home Page -->
+            <div id="home-page" class="page p-3 space-y-6">
+                <header class="flex justify-between items-center"><h1 class="text-2xl font-bold">Buenas noches</h1></header>
+                <div id="home-filter-pills" class="flex space-x-2 overflow-x-auto no-scrollbar"><button data-type="music" class="pill-btn active">Música</button><button data-type="podcast" class="pill-btn">Podcasts</button></div>
+                <div id="home-content-container">
+                    <section id="recent-grid-section"></section>
+                    <section id="horizontal-sections-container" class="space-y-6 mt-6"></section>
+                </div>
+            </div>
+            <!-- Search Page -->
+            <div id="search-page" class="page hidden p-3">
+                 <h1 class="text-2xl font-bold mb-4">Buscar</h1>
+                 <input type="text" id="search-input" placeholder="¿Qué quieres escuchar?" class="w-full p-3 bg-gray-800 rounded-md focus:outline-none">
+                 <div id="search-results-list" class="mt-4 space-y-2"></div>
+                 <div id="search-loader" class="text-center p-4 hidden">Cargando más...</div>
+            </div>
+            <!-- Library Page -->
+            <div id="library-page" class="page hidden p-3">
+                 <div class="flex justify-between items-center mb-4">
+                    <h1 class="text-2xl font-bold">Tu Biblioteca</h1>
+                    <button id="create-playlist-btn" class="text-gray-400 hover:text-white text-2xl">+</button>
+                </div>
+                <div id="playlists-container" class="space-y-2"></div>
+            </div>
+             <!-- Playlist View Page -->
+            <div id="playlist-view-page" class="page hidden p-3">
+                <button id="back-to-library-btn" class="mb-4 text-gray-400 hover:text-white">&larr; Volver</button>
+                <h1 id="playlist-view-title" class="text-3xl font-extrabold mb-4"></h1>
+                <div id="playlist-view-tracks" class="space-y-2"></div>
+            </div>
+        </main>
+
+        <!-- Mini Player -->
+        <div id="mini-player" class="fixed bottom-16 left-0 right-0 max-w-lg mx-auto bg-[#181818] p-2 rounded-md m-2 hidden cursor-pointer">
+             <div class="flex items-center space-x-3 relative">
+                <img id="mini-player-art" src="" alt="Album Art" class="w-12 h-12 rounded-md album-art">
+                <div class="flex-grow overflow-hidden"><p id="mini-player-title" class="font-bold text-sm truncate">...</p><p id="mini-player-artist" class="text-xs text-gray-400 truncate">...</p></div>
+                <div class="flex items-center space-x-3">
+                    <button id="mini-player-play-pause" class="z-10"><svg id="mini-play-icon" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><svg id="mini-pause-icon" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="currentColor" class="hidden"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+                </div>
+                <div id="mini-player-progress-container"><div id="mini-player-progress"></div></div>
+            </div>
+        </div>
+        <audio id="audio-player" crossOrigin="anonymous"></audio>
+        <canvas id="color-thief-canvas" class="hidden"></canvas>
+
+        <!-- Bottom Navigation Bar -->
+        <nav class="fixed bottom-0 left-0 right-0 max-w-lg mx-auto bg-gradient-to-t from-black to-transparent pt-4">
+            <div class="flex justify-around bg-black">
+                <button data-page="home-page" class="nav-item flex-1 p-2 text-center active"><svg class="mx-auto" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3L2 12h3v8h6v-6h2v6h6v-8h3L12 3z"/></svg><span class="text-xs font-bold">Inicio</span></button>
+                <button data-page="search-page" class="nav-item flex-1 p-2 text-center"><svg class="mx-auto" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg><span class="text-xs font-bold">Buscar</span></button>
+                <button data-page="library-page" class="nav-item flex-1 p-2 text-center"><svg class="mx-auto" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg><span class="text-xs font-bold">Tu biblioteca</span></button>
+            </div>
+        </nav>
+    </div>
+
+    <!-- Full Screen Player -->
+    <div id="full-player">
+        <div class="p-4 flex-shrink-0"><button id="collapse-player-btn" class="float-left"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button><p class="text-center text-xs font-bold uppercase">Reproduciendo</p></div>
+        <div class="flex-grow flex flex-col items-center justify-center p-6"><img id="full-player-art" src="" class="w-full max-w-xs rounded-md shadow-2xl album-art"></div>
+        <div class="p-6 flex-shrink-0 space-y-4">
+            <div><h2 id="full-player-title" class="text-2xl font-bold truncate"></h2><p id="full-player-artist" class="text-gray-300"></p></div>
+            <div class="space-y-1"><input type="range" id="full-player-progress" value="0" class="w-full h-1 bg-white/20 rounded-lg appearance-none cursor-pointer"><div class="flex justify-between text-xs"><span id="current-time">0:00</span><span id="total-time">0:00</span></div></div>
+            <div class="flex justify-between items-center">
+                <button class="text-gray-300"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
+                <button id="prev-btn"><svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"></polygon><line x1="5" y1="19" x2="5" y2="5"></line></svg></button>
+                <button id="full-player-play-pause" class="bg-white text-black rounded-full p-4"><svg id="full-play-icon" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="currentColor" class="hidden"><path d="M8 5v14l11-7z"/></svg><svg id="full-pause-icon" xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg></button>
+                <button id="next-btn"><svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg></button>
+                <button class="text-gray-300"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg></button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Modals -->
+    <div id="create-playlist-modal" class="modal-overlay"><div class="modal-content"><h2 class="text-xl font-bold mb-4">Crear playlist</h2><input type="text" id="new-playlist-name" placeholder="Nombre de la playlist" class="w-full p-3 bg-gray-700 rounded-lg mb-4"><div class="flex justify-end space-x-2"><button id="cancel-create-playlist" class="py-2 px-4 rounded-full">Cancelar</button><button id="confirm-create-playlist" class="bg-green-500 text-white font-bold py-2 px-4 rounded-full">Crear</button></div></div></div>
+    <div id="add-to-playlist-modal" class="modal-overlay"><div class="modal-content"><h2 class="text-xl font-bold mb-4">Añadir a playlist</h2><div id="modal-playlists-list" class="max-h-60 overflow-y-auto"></div><button id="cancel-add-to-playlist" class="mt-4 py-2 px-4 rounded-full w-full">Cancelar</button></div></div>
+    <div id="toast"></div>
+
+    <!-- Firebase SDK -->
+    <script type="module">
+        // Import the functions you need from the SDKs you need
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import { getFirestore, collection, onSnapshot, addDoc, doc, updateDoc, arrayUnion, setLogLevel } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+        
+        // Your web app's Firebase configuration will be provided by the environment
+        const firebaseConfig = typeof __firebase_config !== 'undefined' 
+            ? JSON.parse(__firebase_config)
+            : {
+                apiKey: "AIzaSyC17dzIZSZtMbzu5V7dIHWdm6nDmoBN-KY", // Fallback for local testing
+                authDomain: "shadow-music-f033d.firebaseapp.com",
+                projectId: "shadow-music-f033d",
+                storageBucket: "shadow-music-f033d.firebasestorage.app",
+                messagingSenderId: "358954790180",
+                appId: "1:358954790180:web:ef7abfb3fc45b291d657b1"
+            };
+
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        setLogLevel('debug');
+
+        // Expose Firebase functions to the global scope so the main script can use them
+        window.firebase = {
+            db,
+            auth,
+            collection,
+            onSnapshot,
+            addDoc,
+            doc,
+            updateDoc,
+            arrayUnion,
+            signInAnonymously,
+            onAuthStateChanged,
+            signInWithCustomToken
+        };
+    </script>
+    
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- CONFIG & STATE ---
+        const CLIENT_ID = 'bfa29851';
+        const API_BASE_URL = 'https://api.jamendo.com/v3.0';
+        const SEARCH_LIMIT = 30;
+        let appState = {
+            currentPlaylist: [], currentTrackIndex: -1, isPlaying: false, trackToAdd: null,
+            userPlaylists: [], currentSearchQuery: '', currentSearchOffset: 0,
+            isSearchLoading: false, canSearchLoadMore: true,
+            userId: null, playlistsUnsubscribe: null,
+        };
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        // --- DOM ELEMENTS ---
+        const mainContent = document.getElementById('main-content');
+        const audioPlayer = document.getElementById('audio-player');
+        const allDOMElements = {
+            searchInput: document.getElementById('search-input'),
+            searchResultsList: document.getElementById('search-results-list'),
+            searchLoader: document.getElementById('search-loader'),
+            miniPlayer: document.getElementById('mini-player'),
+            miniPlayerArt: document.getElementById('mini-player-art'),
+            miniPlayerTitle: document.getElementById('mini-player-title'),
+            miniPlayerArtist: document.getElementById('mini-player-artist'),
+            miniPlayerPlayPauseBtn: document.getElementById('mini-player-play-pause'),
+            miniPlayIcon: document.getElementById('mini-play-icon'),
+            miniPauseIcon: document.getElementById('mini-pause-icon'),
+            miniPlayerProgress: document.getElementById('mini-player-progress'),
+            fullPlayer: document.getElementById('full-player'),
+            collapsePlayerBtn: document.getElementById('collapse-player-btn'),
+            fullPlayerArt: document.getElementById('full-player-art'),
+            fullPlayerTitle: document.getElementById('full-player-title'),
+            fullPlayerArtist: document.getElementById('full-player-artist'),
+            fullPlayerProgress: document.getElementById('full-player-progress'),
+            currentTimeEl: document.getElementById('current-time'),
+            totalTimeEl: document.getElementById('total-time'),
+            fullPlayerPlayPauseBtn: document.getElementById('full-player-play-pause'),
+            fullPlayIcon: document.getElementById('full-play-icon'),
+            fullPauseIcon: document.getElementById('full-pause-icon'),
+            prevBtn: document.getElementById('prev-btn'),
+            nextBtn: document.getElementById('next-btn'),
+            playlistsContainer: document.getElementById('playlists-container'),
+            createPlaylistBtn: document.getElementById('create-playlist-btn'),
+            createPlaylistModal: document.getElementById('create-playlist-modal'),
+            newPlaylistNameInput: document.getElementById('new-playlist-name'),
+            confirmCreatePlaylistBtn: document.getElementById('confirm-create-playlist'),
+            cancelCreatePlaylistBtn: document.getElementById('cancel-create-playlist'),
+            addToPlaylistModal: document.getElementById('add-to-playlist-modal'),
+            modalPlaylistsList: document.getElementById('modal-playlists-list'),
+            cancelAddToPlaylistBtn: document.getElementById('cancel-add-to-playlist'),
+            playlistViewPage: document.getElementById('playlist-view-page'),
+            playlistViewTitle: document.getElementById('playlist-view-title'),
+            playlistViewTracks: document.getElementById('playlist-view-tracks'),
+            backToLibraryBtn: document.getElementById('back-to-library-btn'),
+            toast: document.getElementById('toast'),
+        };
+
+        // --- API & HELPERS ---
+        const formatTime = (secs) => new Date(secs * 1000).toISOString().substr(14, 5);
+        const showToast = (message) => { allDOMElements.toast.textContent = message; allDOMElements.toast.classList.add('show'); setTimeout(() => allDOMElements.toast.classList.remove('show'), 2000); };
+        const openModal = (modal) => modal.classList.add('visible');
+        const closeModal = (modal) => modal.classList.remove('visible');
+
+        async function fetchFromApi(endpoint) {
+            try {
+                const response = await fetch(`${API_BASE_URL}/${endpoint}&client_id=${CLIENT_ID}&format=json&imagesize=600`);
+                if (!response.ok) throw new Error('Network response was not ok');
+                return (await response.json()).results.filter(track => track.audio && track.audiodownload_allowed);
+            } catch (error) { console.error('API Fetch Error:', error); showToast('Error al cargar contenido'); return []; }
+        }
+
+        // --- DYNAMIC BACKGROUND ---
+        function updateDynamicBackground(track) {
+            const { fullPlayer } = allDOMElements;
+            const tempImg = new Image();
+            tempImg.crossOrigin = "Anonymous";
+            tempImg.src = track.album_image;
+            tempImg.onload = () => {
+                const canvas = document.getElementById('color-thief-canvas');
+                const context = canvas.getContext('2d');
+                canvas.width = tempImg.naturalWidth || tempImg.width;
+                canvas.height = tempImg.naturalHeight || tempImg.height;
+                context.drawImage(tempImg, 0, 0, canvas.width, canvas.height);
+                try {
+                    const data = context.getImageData(0, 0, 1, 1).data;
+                    const dominantColor = `rgb(${data[0]}, ${data[1]}, ${data[2]})`;
+                    fullPlayer.style.background = `linear-gradient(to bottom, ${dominantColor} 5%, ${dominantColor} 40%, var(--spotify-black) 85%)`;
+                } catch (e) { console.error("Color extraction failed:", e); fullPlayer.style.background = `linear-gradient(to bottom, #444, var(--spotify-black))`; }
+            };
+            tempImg.onerror = () => { fullPlayer.style.background = `linear-gradient(to bottom, #444, var(--spotify-black))`; };
+        }
+
+        // --- PLAYER LOGIC ---
+        function playTrack(track, playlist) {
+            if (!track || !track.audio) { showToast('Esta canción no está disponible.'); playNext(); return; }
+            appState.currentPlaylist = playlist;
+            appState.currentTrackIndex = playlist.indexOf(track);
+            audioPlayer.src = track.audio;
+            audioPlayer.play().catch(e => { console.error("Error playing audio:", e); showToast("Error al reproducir, saltando a la siguiente."); playNext(); });
+            updateMiniPlayerUI(track);
+            updateFullPlayerUI(track);
+        }
+        const playNext = () => { if(appState.currentPlaylist.length > 0) playTrack(appState.currentPlaylist[(appState.currentTrackIndex + 1) % appState.currentPlaylist.length], appState.currentPlaylist); };
+        const playPrev = () => { if(appState.currentPlaylist.length > 0) playTrack(appState.currentPlaylist[(appState.currentTrackIndex - 1 + appState.currentPlaylist.length) % appState.currentPlaylist.length], appState.currentPlaylist); };
+        function updateMiniPlayerUI(track) {
+            const { miniPlayerArt, miniPlayerTitle, miniPlayerArtist, miniPlayer } = allDOMElements;
+            miniPlayerArt.src = track.album_image;
+            miniPlayerTitle.textContent = track.name;
+            miniPlayerArtist.textContent = track.artist_name;
+            miniPlayer.classList.remove('hidden');
+            mainContent.style.paddingBottom = '7rem';
+        }
+        function updateFullPlayerUI(track) {
+            const { fullPlayerArt, fullPlayerTitle, fullPlayerArtist } = allDOMElements;
+            fullPlayerArt.src = track.album_image;
+            fullPlayerTitle.textContent = track.name;
+            fullPlayerArtist.textContent = track.artist_name;
+            updatePlayPauseIcons();
+        }
+        function updatePlayPauseIcons() {
+            const isPlaying = !audioPlayer.paused;
+            const { miniPlayIcon, miniPauseIcon, fullPlayIcon, fullPauseIcon } = allDOMElements;
+            miniPlayIcon.classList.toggle('hidden', isPlaying);
+            miniPauseIcon.classList.toggle('hidden', !isPlaying);
+            fullPlayIcon.classList.toggle('hidden', isPlaying);
+            fullPauseIcon.classList.toggle('hidden', !isPlaying);
+        }
+        const togglePlayPause = () => { if (appState.currentTrackIndex === -1) return; audioPlayer.paused ? audioPlayer.play() : audioPlayer.pause(); };
+
+        // --- UI RENDERING ---
+        function createTrackItemHTML(track) {
+            return `<div class="track-item flex items-center space-x-4 p-2 rounded-md hover:bg-gray-800/50 cursor-pointer"><img src="${track.album_image}" class="w-12 h-12 rounded-md album-art" onerror="this.src='https://placehold.co/48x48/282828/E0E0E0?text=S'"><div class="flex-grow overflow-hidden"><p class="font-bold truncate">${track.name}</p><p class="text-sm text-gray-400 truncate">${track.artist_name}</p></div><button class="add-playlist-btn p-2 text-gray-400 hover:text-white"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16"><path d="M8 2a.5.5 0 0 1 .5.5v5h5a.5.5 0 0 1 0 1h-5v5a.5.5 0 0 1-1 0v-5h-5a.5.5 0 0 1 0-1h5v-5A.5.5 0 0 1 8 2Z"/></svg></button></div>`;
+        }
+        function attachTrackEventListeners(container, playlist) {
+            container.querySelectorAll('.track-item').forEach((item, index) => {
+                const track = playlist[index];
+                item.addEventListener('click', (e) => { if (e.target.closest('button')) return; playTrack(track, playlist); });
+                item.querySelector('.add-playlist-btn').addEventListener('click', (e) => { e.stopPropagation(); appState.trackToAdd = track; openAddToPlaylistModal(); });
+            });
+        }
+        async function renderHomePageContent(type = 'music') {
+            const endpoint = type === 'music' ? 'tracks/?limit=30&order=popularity_week' : 'tracks/?limit=30&tags=podcast,spoken,story';
+            const tracks = await fetchFromApi(endpoint);
+            const gridContainer = document.getElementById('recent-grid-section');
+            const horizontalContainer = document.getElementById('horizontal-sections-container');
+            const gridHtml = '<div class="grid grid-cols-2 gap-2">' + tracks.slice(0, 6).map(t => `<div class="track-item-home bg-gray-800/50 hover:bg-gray-700/70 rounded-md flex items-center overflow-hidden cursor-pointer" data-id="${t.id}"><img src="${t.album_image}" class="w-14 h-14 album-art"><p class="font-bold text-sm ml-4">${t.name}</p></div>`).join('') + '</div>';
+            const sections = [
+                { title: type === 'music' ? 'Éxitos del momento' : 'Sugerencias', tracks: tracks.slice(6, 14) },
+                { title: 'Nuevos Lanzamientos', tracks: tracks.slice(14, 22) },
+                { title: 'Para Concentrarse', tracks: tracks.slice(22, 30) }
+            ];
+            const horizontalHtml = sections.map(section => {
+                if(section.tracks.length === 0) return '';
+                return `<h2 class="text-xl font-bold mb-3">${section.title}</h2><div class="flex overflow-x-auto no-scrollbar">` + section.tracks.map(t => `<div class="track-item-home inline-block w-36 mr-4 cursor-pointer" data-id="${t.id}"><img src="${t.album_image}" class="w-full h-36 rounded-md mb-2 album-art"><p class="font-bold text-sm truncate">${t.name}</p></div>`).join('') + `</div>`;
+            }).join('');
+            gridContainer.innerHTML = gridHtml;
+            horizontalContainer.innerHTML = horizontalHtml;
+            document.querySelectorAll('.track-item-home').forEach(item => item.addEventListener('click', () => { const track = tracks.find(t => t.id === item.dataset.id); if (track) playTrack(track, tracks); }));
+        }
+        
+        // --- FIREBASE & LIBRARY ---
+        function listenToPlaylists() {
+            if (appState.playlistsUnsubscribe) appState.playlistsUnsubscribe();
+            const { db, collection, onSnapshot } = window.firebase;
+            const playlistsRef = collection(db, `artifacts/${appId}/users/${appState.userId}/playlists`);
+            appState.playlistsUnsubscribe = onSnapshot(playlistsRef, (snapshot) => {
+                appState.userPlaylists = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderLibrary();
+            });
+        }
+        function renderLibrary() {
+            const { playlistsContainer } = allDOMElements;
+            if (!appState.userId) { playlistsContainer.innerHTML = '<p class="text-center text-gray-400 p-4">Conectando a la biblioteca...</p>'; return; }
+            if (appState.userPlaylists.length === 0) { playlistsContainer.innerHTML = '<p class="text-center text-gray-400 p-4">Crea tu primera playlist.</p>'; return; }
+            const playlistsHtml = appState.userPlaylists.map(p => `<div class="playlist-item flex items-center space-x-4 p-2 rounded-md hover:bg-gray-800/50 cursor-pointer" data-id="${p.id}"><div class="w-12 h-12 rounded-md bg-gray-700 flex items-center justify-center"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg></div><div><p class="font-bold">${p.name}</p><p class="text-sm text-gray-400">${p.tracks.length} canciones</p></div></div>`).join('');
+            playlistsContainer.innerHTML = playlistsHtml;
+            playlistsContainer.querySelectorAll('.playlist-item').forEach(item => item.addEventListener('click', () => showPlaylistView(item.dataset.id)));
+        }
+        function showPlaylistView(id) {
+            const playlist = appState.userPlaylists.find(p => p.id == id);
+            if (!playlist) return;
+            allDOMElements.playlistViewTitle.textContent = playlist.name;
+            const tracksContainer = allDOMElements.playlistViewTracks;
+            tracksContainer.innerHTML = '';
+            if (playlist.tracks.length === 0) { tracksContainer.innerHTML = '<p class="text-center text-gray-400 p-4">Añade canciones a esta playlist.</p>'; } 
+            else {
+                tracksContainer.innerHTML = playlist.tracks.map(t => createTrackItemHTML(t)).join('');
+                attachTrackEventListeners(tracksContainer, playlist.tracks);
+            }
+            switchPage('playlist-view-page');
+        }
+        function openAddToPlaylistModal() {
+            const { modalPlaylistsList, addToPlaylistModal } = allDOMElements;
+            modalPlaylistsList.innerHTML = '';
+            if (appState.userPlaylists.length === 0) { modalPlaylistsList.innerHTML = '<p class="text-center text-gray-400">No tienes playlists. Crea una en "Tu Biblioteca".</p>'; }
+            appState.userPlaylists.forEach(p => {
+                const item = document.createElement('div');
+                item.className = 'p-3 hover:bg-gray-600 rounded-lg cursor-pointer';
+                item.textContent = p.name;
+                item.addEventListener('click', () => addTrackToPlaylist(p.id));
+                modalPlaylistsList.appendChild(item);
+            });
+            openModal(addToPlaylistModal);
+        }
+        async function addTrackToPlaylist(playlistId) {
+            const { db, doc, updateDoc, arrayUnion } = window.firebase;
+            const playlist = appState.userPlaylists.find(p => p.id === playlistId);
+            if (playlist && !playlist.tracks.find(t => t.id === appState.trackToAdd.id)) {
+                const playlistRef = doc(db, `artifacts/${appId}/users/${appState.userId}/playlists`, playlistId);
+                await updateDoc(playlistRef, { tracks: arrayUnion(appState.trackToAdd) });
+                showToast(`Añadido a ${playlist.name}`);
+            } else { showToast('La canción ya está en la playlist.'); }
+            closeModal(allDOMElements.addToPlaylistModal);
+        }
+        async function createNewPlaylist(name) {
+            const { db, collection, addDoc } = window.firebase;
+            const playlistsRef = collection(db, `artifacts/${appId}/users/${appState.userId}/playlists`);
+            await addDoc(playlistsRef, { name: name, tracks: [] });
+            showToast('Playlist creada');
+        }
+
+        // --- SEARCH & INFINITE SCROLL ---
+        async function searchTracks(query, loadMore = false) {
+            if (appState.isSearchLoading) return;
+            if (!loadMore) { appState.currentSearchQuery = query; appState.currentSearchOffset = 0; appState.canSearchLoadMore = true; allDOMElements.searchResultsList.innerHTML = ''; }
+            if (!appState.canSearchLoadMore) return;
+            appState.isSearchLoading = true; allDOMElements.searchLoader.classList.remove('hidden');
+            const tracks = await fetchFromApi(`tracks/?limit=${SEARCH_LIMIT}&offset=${appState.currentSearchOffset}&search=${encodeURIComponent(appState.currentSearchQuery)}`);
+            if (tracks.length < SEARCH_LIMIT) appState.canSearchLoadMore = false;
+            const searchPlaylist = (appState.currentPlaylist.concat(tracks)).filter((v,i,a)=>a.findIndex(t=>(t.id === v.id))===i);
+            const fragment = document.createDocumentFragment();
+            tracks.forEach(t => { const item = document.createElement('div'); item.innerHTML = createTrackItemHTML(t); fragment.appendChild(item.firstChild); });
+            allDOMElements.searchResultsList.appendChild(fragment);
+            attachTrackEventListeners(allDOMElements.searchResultsList, searchPlaylist);
+            appState.currentSearchOffset += SEARCH_LIMIT;
+            appState.isSearchLoading = false; allDOMElements.searchLoader.classList.add('hidden');
+        }
+
+        // --- PAGE NAVIGATION ---
+        function switchPage(pageId) {
+            document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+            document.getElementById(pageId).classList.remove('hidden');
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            const activeNav = document.querySelector(`.nav-item[data-page="${pageId}"]`);
+            if (activeNav) activeNav.classList.add('active');
+            if (pageId === 'library-page') renderLibrary();
+        }
+
+        // --- EVENT LISTENERS ---
+        function setupEventListeners() {
+            audioPlayer.addEventListener('error', (e) => { console.error("Audio Player Error:", e); showToast("No se pudo cargar la canción."); playNext(); });
+            audioPlayer.addEventListener('play', updatePlayPauseIcons);
+            audioPlayer.addEventListener('pause', updatePlayPauseIcons);
+            audioPlayer.addEventListener('ended', playNext);
+            audioPlayer.addEventListener('timeupdate', () => {
+                const progress = (audioPlayer.currentTime / audioPlayer.duration) * 100;
+                allDOMElements.miniPlayerProgress.style.width = `${progress || 0}%`;
+                allDOMElements.fullPlayerProgress.value = audioPlayer.currentTime;
+                allDOMElements.currentTimeEl.textContent = formatTime(audioPlayer.currentTime);
+            });
+            audioPlayer.addEventListener('loadedmetadata', () => {
+                allDOMElements.fullPlayerProgress.max = audioPlayer.duration;
+                allDOMElements.totalTimeEl.textContent = formatTime(audioPlayer.duration);
+            });
+            
+            allDOMElements.miniPlayer.addEventListener('click', (e) => { if (e.target.closest('button') !== allDOMElements.miniPlayerPlayPauseBtn) { allDOMElements.fullPlayer.classList.add('visible'); updateDynamicBackground(appState.currentPlaylist[appState.currentTrackIndex]); } });
+            allDOMElements.collapsePlayerBtn.addEventListener('click', () => allDOMElements.fullPlayer.classList.remove('visible'));
+            [allDOMElements.miniPlayerPlayPauseBtn, allDOMElements.fullPlayerPlayPauseBtn].forEach(btn => btn.addEventListener('click', togglePlayPause));
+            allDOMElements.fullPlayerProgress.addEventListener('input', (e) => { audioPlayer.currentTime = e.target.value; });
+            allDOMElements.nextBtn.addEventListener('click', playNext);
+            allDOMElements.prevBtn.addEventListener('click', playPrev);
+
+            let searchTimeout;
+            allDOMElements.searchInput.addEventListener('input', () => { clearTimeout(searchTimeout); searchTimeout = setTimeout(() => { const q = allDOMElements.searchInput.value.trim(); q ? searchTracks(q) : (allDOMElements.searchResultsList.innerHTML = ''); }, 500); });
+            mainContent.addEventListener('scroll', () => { if (document.getElementById('search-page').classList.contains('hidden')) return; const { scrollTop, scrollHeight, clientHeight } = mainContent; if (scrollTop + clientHeight >= scrollHeight - 100) searchTracks(appState.currentSearchQuery, true); });
+            
+            document.querySelectorAll('.nav-item').forEach(item => item.addEventListener('click', (e) => switchPage(e.currentTarget.dataset.page)));
+            document.getElementById('home-filter-pills').addEventListener('click', (e) => { if(e.target.tagName === 'BUTTON'){ document.querySelectorAll('#home-filter-pills button').forEach(b => b.classList.remove('active')); e.target.classList.add('active'); renderHomePageContent(e.target.dataset.type); } });
+            
+            allDOMElements.createPlaylistBtn.addEventListener('click', () => openModal(allDOMElements.createPlaylistModal));
+            allDOMElements.cancelCreatePlaylistBtn.addEventListener('click', () => closeModal(allDOMElements.createPlaylistModal));
+            allDOMElements.confirmCreatePlaylistBtn.addEventListener('click', () => { const name = allDOMElements.newPlaylistNameInput.value.trim(); if(name){ createNewPlaylist(name); closeModal(allDOMElements.createPlaylistModal); } });
+            allDOMElements.cancelAddToPlaylistBtn.addEventListener('click', () => closeModal(allDOMElements.addToPlaylistModal));
+            allDOMElements.backToLibraryBtn.addEventListener('click', () => switchPage('library-page'));
+        }
+
+        // --- INITIALIZATION ---
+        async function init() {
+            const { auth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } = window.firebase;
+            
+            onAuthStateChanged(auth, user => {
+                if (user) {
+                    appState.userId = user.uid;
+                    console.log("User signed in with UID:", appState.userId);
+                    listenToPlaylists(); // Start listening for playlist changes
+                } else {
+                    console.log("User is signed out.");
+                }
+            });
+
+            try {
+                 if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Firebase Authentication Error:", error);
+                showToast("Error de autenticación.");
+            }
+
+            setupEventListeners();
+            renderHomePageContent('music');
+            switchPage('home-page');
+        }
+
+        // Wait for Firebase to be ready
+        const firebaseReadyCheck = setInterval(() => {
+            if (window.firebase) {
+                clearInterval(firebaseReadyCheck);
+                init();
+            }
+        }, 100);
+    });
+    </script>
+</body>
+</html>
+
